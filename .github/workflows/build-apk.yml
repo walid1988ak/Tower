@@ -33,25 +33,30 @@ jobs:
           fi
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
-      # Installs Android command-line tools and accepts SDK licenses.
-      - name: Set up Android SDK and accept licenses
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: '12266719'
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            build-tools;37.0.0
+
+      - name: Install required Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "build-tools;37.0.0"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
+          echo "Android SDK packages installed successfully."
 
       - name: Install Linux and Python build dependencies
         shell: bash
@@ -63,10 +68,8 @@ jobs:
             libffi-dev libssl-dev build-essential
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer cython==0.29.36
-          echo "Android SDK: $ANDROID_HOME"
-          test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
 
-      - name: Configure Buildozer to use pre-licensed SDK
+      - name: Configure Buildozer to use prepared Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -77,7 +80,6 @@ jobs:
             printf '\nandroid.sdk_path = %s\n' "$ANDROID_HOME" >> "$SPEC"
           fi
           grep -nE '^android\.(minapi|sdk_path)[[:space:]]*=' "$SPEC"
-          test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
 
       - name: Build debug APK
         working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
