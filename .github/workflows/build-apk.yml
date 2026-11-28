@@ -23,14 +23,9 @@ jobs:
         run: |
           set -euo pipefail
           unzip -q TOWER_RUSH_QUANT_AI_PRO.zip -d .
-          SPEC="TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec"
-          test -f "$SPEC"
+          test -f TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec
           test -f TOWER_RUSH_QUANT_AI_PRO/android_app/main.py
-          if grep -qE '^[[:space:]]*android\.minapi[[:space:]]*=' "$SPEC"; then
-            sed -i -E 's/^[[:space:]]*android\.minapi[[:space:]]*=.*/android.minapi = 24/' "$SPEC"
-          else
-            printf '\nandroid.minapi = 24\n' >> "$SPEC"
-          fi
+          grep -q '^\\[app\\][[:space:]]*$' TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -43,8 +38,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      # Empty packages disables the action's package-install step.
-      # This avoids its deprecated default "tools" package on older action versions.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -52,14 +45,33 @@ jobs:
           accept-android-sdk-licenses: true
           packages: ''
 
+      - name: Configure Buildozer to use the prepared SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SPEC="TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec"
+          sed -i '/^[[:space:]]*android\\.sdk_path[[:space:]]*=/d' "$SPEC"
+          awk -v sdk="$ANDROID_HOME" '
+            /^\\[app\\][[:space:]]*$/ {
+              print
+              print "android.sdk_path = " sdk
+              next
+            }
+            { print }
+          ' "$SPEC" > "$SPEC.tmp"
+          mv "$SPEC.tmp" "$SPEC"
+          grep -n -A2 '^\\[app\\]' "$SPEC"
+          grep -q "^android.sdk_path = $ANDROID_HOME$" "$SPEC"
+
       - name: Install required Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platform-tools" "build-tools;37.0.0"
+          SDKMANAGER="$(command -v sdkmanager)"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;37.0.0" "platforms;android-35"
           test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
-          echo "Android SDK packages installed successfully."
+          test -d "$ANDROID_HOME/licenses"
+          echo "Android SDK packages and licenses verified."
 
       - name: Install Linux and Python build dependencies
         shell: bash
@@ -72,17 +84,14 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer cython==0.29.36
 
-      - name: Configure Buildozer to use prepared Android SDK
+      - name: Verify Buildozer SDK configuration
+        working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
         shell: bash
         run: |
           set -euo pipefail
-          SPEC="TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec"
-          if grep -qE '^[[:space:]]*android\.sdk_path[[:space:]]*=' "$SPEC"; then
-            sed -i "s|^[[:space:]]*android\.sdk_path[[:space:]]*=.*|android.sdk_path = $ANDROID_HOME|" "$SPEC"
-          else
-            printf '\nandroid.sdk_path = %s\n' "$ANDROID_HOME" >> "$SPEC"
-          fi
-          grep -nE '^android\.(minapi|sdk_path)[[:space:]]*=' "$SPEC"
+          grep -n '^android.sdk_path[[:space:]]*=' buildozer.spec
+          grep -q "^android.sdk_path = $ANDROID_HOME$" buildozer.spec
+          ls -l "$ANDROID_HOME/build-tools/37.0.0/aidl"
 
       - name: Build debug APK
         working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
