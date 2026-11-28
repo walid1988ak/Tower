@@ -18,11 +18,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract project ZIP
+      - name: Extract project ZIP and set Android min API
+        shell: bash
         run: |
           unzip -q TOWER_RUSH_QUANT_AI_PRO.zip -d .
-          test -f TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec
+          SPEC="TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec"
+          test -f "$SPEC"
           test -f TOWER_RUSH_QUANT_AI_PRO/android_app/main.py
+          if grep -qE '^[[:space:]]*android\.minapi[[:space:]]*=' "$SPEC"; then
+            sed -i -E 's/^[[:space:]]*android\.minapi[[:space:]]*=.*/android.minapi = 24/' "$SPEC"
+          else
+            printf '\nandroid.minapi = 24\n' >> "$SPEC"
+          fi
+          grep -n 'android.minapi' "$SPEC"
+          grep -qE '^android\.minapi[[:space:]]*=[[:space:]]*24$' "$SPEC"
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -44,11 +53,11 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer cython==0.29.36
 
-      - name: Build debug APK (automatically accept Android SDK licenses)
+      - name: Build debug APK
         working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
         env:
           BUILDOZER_WARN_ON_ROOT: '0'
-        run: yes | buildozer -v android debug
+        run: buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
