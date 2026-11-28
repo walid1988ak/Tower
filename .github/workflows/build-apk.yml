@@ -36,6 +36,7 @@ jobs:
           if not any(line.strip() == "[app]" for line in lines):
               raise SystemExit("buildozer.spec has no [app] section")
           print("Android project files and [app] section verified.")
+          PY
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -60,7 +61,6 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="$(command -v sdkmanager)"
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platform-tools" "platforms;android-35" "build-tools;37.0.0"
           test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
@@ -89,12 +89,11 @@ jobs:
                   if in_app and not inserted:
                       output.append(f"android.sdk_path = {sdk}")
                       inserted = True
-                  in_app = (stripped == "[app]")
+                  in_app = stripped == "[app]"
                   app_found = app_found or in_app
                   output.append(line)
                   continue
-
-              if in_app and re.match(r"^\s*android\.sdk_path\s*=", line):
+              if in_app and re.match(r"^\\s*android\\.sdk_path\\s*=", line):
                   continue
               output.append(line)
 
@@ -104,7 +103,7 @@ jobs:
               output.append(f"android.sdk_path = {sdk}")
               inserted = True
 
-          spec.write_text("\n".join(output) + "\n", encoding="utf-8")
+          spec.write_text("\\n".join(output) + "\\n", encoding="utf-8")
           print(f"Configured android.sdk_path = {sdk} inside [app].")
           PY
 
@@ -131,7 +130,7 @@ jobs:
           spec = Path("TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec")
           text = spec.read_text(encoding="utf-8")
           match = re.search(
-              r"(?ms)^\[app\]\s*$.*?^\s*android\.sdk_path\s*=\s*(.+?)\s*$",
+              r"(?ms)^\\[app\\]\\s*$.*?^\\s*android\\.sdk_path\\s*=\\s*(.+?)\\s*$",
               text
           )
           if not match:
