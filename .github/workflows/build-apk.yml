@@ -18,14 +18,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract project and validate Android app
+      - name: Extract and validate Android project
         shell: bash
         run: |
           set -euo pipefail
           unzip -q TOWER_RUSH_QUANT_AI_PRO.zip -d .
-          test -f TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec
-          test -f TOWER_RUSH_QUANT_AI_PRO/android_app/main.py
-          grep -q '^\\[app\\][[:space:]]*$' TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("TOWER_RUSH_QUANT_AI_PRO/android_app")
+          spec = root / "buildozer.spec"
+          app = root / "main.py"
+          if not spec.is_file():
+              raise SystemExit(f"Missing file: {spec}")
+          if not app.is_file():
+              raise SystemExit(f"Missing file: {app}")
+          lines = spec.read_text(encoding="utf-8-sig").splitlines()
+          if not any(line.strip() == "[app]" for line in lines):
+              raise SystemExit("buildozer.spec has no [app] section")
+          print("Android project files and [app] section verified.")
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -45,33 +55,58 @@ jobs:
           accept-android-sdk-licenses: true
           packages: ''
 
-      - name: Configure Buildozer to use the prepared SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          SPEC="TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec"
-          sed -i '/^[[:space:]]*android\\.sdk_path[[:space:]]*=/d' "$SPEC"
-          awk -v sdk="$ANDROID_HOME" '
-            /^\\[app\\][[:space:]]*$/ {
-              print
-              print "android.sdk_path = " sdk
-              next
-            }
-            { print }
-          ' "$SPEC" > "$SPEC.tmp"
-          mv "$SPEC.tmp" "$SPEC"
-          grep -n -A2 '^\\[app\\]' "$SPEC"
-          grep -q "^android.sdk_path = $ANDROID_HOME$" "$SPEC"
-
-      - name: Install required Android SDK packages
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
           SDKMANAGER="$(command -v sdkmanager)"
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;37.0.0" "platforms;android-35"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "platforms;android-35" "build-tools;37.0.0"
           test -x "$ANDROID_HOME/build-tools/37.0.0/aidl"
-          test -d "$ANDROID_HOME/licenses"
-          echo "Android SDK packages and licenses verified."
+          echo "Android SDK packages installed and verified."
+
+      - name: Configure Buildozer SDK path
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          spec = Path("TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec")
+          sdk = os.environ["ANDROID_HOME"]
+          lines = spec.read_text(encoding="utf-8-sig").splitlines()
+          output = []
+          in_app = False
+          app_found = False
+          inserted = False
+
+          for line in lines:
+              stripped = line.strip()
+              if stripped.startswith("[") and stripped.endswith("]"):
+                  if in_app and not inserted:
+                      output.append(f"android.sdk_path = {sdk}")
+                      inserted = True
+                  in_app = (stripped == "[app]")
+                  app_found = app_found or in_app
+                  output.append(line)
+                  continue
+
+              if in_app and re.match(r"^\s*android\.sdk_path\s*=", line):
+                  continue
+              output.append(line)
+
+          if not app_found:
+              raise SystemExit("Cannot configure SDK: [app] section is missing")
+          if in_app and not inserted:
+              output.append(f"android.sdk_path = {sdk}")
+              inserted = True
+
+          spec.write_text("\n".join(output) + "\n", encoding="utf-8")
+          print(f"Configured android.sdk_path = {sdk} inside [app].")
+          PY
 
       - name: Install Linux and Python build dependencies
         shell: bash
@@ -85,13 +120,31 @@ jobs:
           python -m pip install buildozer cython==0.29.36
 
       - name: Verify Buildozer SDK configuration
-        working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
         shell: bash
         run: |
           set -euo pipefail
-          grep -n '^android.sdk_path[[:space:]]*=' buildozer.spec
-          grep -q "^android.sdk_path = $ANDROID_HOME$" buildozer.spec
-          ls -l "$ANDROID_HOME/build-tools/37.0.0/aidl"
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          spec = Path("TOWER_RUSH_QUANT_AI_PRO/android_app/buildozer.spec")
+          text = spec.read_text(encoding="utf-8")
+          match = re.search(
+              r"(?ms)^\[app\]\s*$.*?^\s*android\.sdk_path\s*=\s*(.+?)\s*$",
+              text
+          )
+          if not match:
+              raise SystemExit("android.sdk_path is missing from [app]")
+          actual = match.group(1)
+          expected = os.environ["ANDROID_HOME"]
+          if actual != expected:
+              raise SystemExit(f"SDK path mismatch: {actual} != {expected}")
+          aidl = Path(expected) / "build-tools/37.0.0/aidl"
+          if not aidl.is_file():
+              raise SystemExit(f"Android AIDL tool missing: {aidl}")
+          print("Buildozer SDK path and AIDL tool verified.")
+          PY
 
       - name: Build debug APK
         working-directory: TOWER_RUSH_QUANT_AI_PRO/android_app
@@ -103,7 +156,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find TOWER_RUSH_QUANT_AI_PRO/android_app/bin -maxdepth 1 -type f -name '*.apk' -print -quit | grep -q .
+          APK="$(find TOWER_RUSH_QUANT_AI_PRO/android_app/bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          echo "APK created: $APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
